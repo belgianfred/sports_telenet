@@ -98,7 +98,7 @@ def trouver_sport(*textes):
 # ------------------------------------------- Tri : match ou événement, ou émission
 SPORTS_EQUIPES = {"Voetbal", "Basketbal", "American football", "IJshockey", "Handbal", "Rugby", "Hockey", "Zaalvoetbal", "Volleybal"}
 AFFICHE = re.compile(r"\S\s+[-–]\s+\S")      # « Équipe A - Équipe B »
-SANS_PROGRAMME = re.compile(r"^(geen uitzending|einde uitzending|fin des programmes|wordt aangekondigd|programma.s .*|programme [àa] venir|"
+SANS_PROGRAMME = re.compile(r"^(play sports( open| dagpas)?|geen uitzending|einde uitzending|fin des programmes|wordt aangekondigd|programma.s .*|programme [àa] (venir|communiquer)|"
                             r"[àa] bient[ôo]t sur.*|teleshopping|t[ée]l[ée]-?achat|nieuws|news|the minute)$|bient[ôo]t sur voo", re.I)
 # Émissions où l'on discute, magazines et documentaires. Pour en retirer une autre, ajouter son nom ici.
 PLATEAU = re.compile(
@@ -107,8 +107,8 @@ PLATEAU = re.compile(
     r"motorstories|gearing up|the contenders|jockey fit|faultless|wereld van luiten|world of luiten|anatomy of|serving sunshine|"
     r"match that changed|\btg sport\b|t[ée]l[ée]foot|stade 2|100 ?% sport|sport ?week-?end|final score|match of the day|"
     r"r[ée]tro sport|david goffin|fish my city|alors on bouge|iedereen beweegt|nederland in beweging|elfstedentocht 1997|"
-    r"yoga|fitness|sport [àa] la maison|aerobic|pilates|documentaire|documentary|inside line|fastzone|megan.s (the )?ride|meg and simon|dream big|mustangs. corral|racehorse week|equus worldwide|fox-pitt|being sven|fighting for freedom|secrets of|extreme iceland|martial arts$|teledeporte|expressports|sportclub|(œ|oe)il des pros|film officiel|official film|andere tijden|studio sport$", re.I)
-RESUMES = re.compile(r"samenvatting|jaaroverzicht|highlights|hoogtepunten|\bbest of\b|^matchdag$|weekly|\breview\b|\bh/l\b|"
+    r"yoga|fitness|sport [àa] la maison|aerobic|pilates|documentaire|documentary|inside line|fastzone|megan.s (the )?ride|meg and simon|dream big|mustangs. corral|racehorse week|equus worldwide|fox-pitt|being sven|fighting for freedom|secrets of|extreme iceland|martial arts$|teledeporte|expressports|sportclub|midmid|domenica sportiva|hall of fame|empire of winds|a simple path|beyond the boundary|mtb heroes|modern day gladiators|roads end|running the world|story of masters|ultimate goal|sportjournaal|image du jour|luxus and|fascination mercedes|mobility of tomorrow|el presidente|allez l.union|^being |laatste duel|post-season|backstage pass|eleven retro|(œ|oe)il des pros|film officiel|official film|andere tijden|studio sport$", re.I)
+RESUMES = re.compile(r"samenvatting|jaaroverzicht|highlights?\b|hoogtepunten|\bbest (of|moments|plays|dunks)\b|top plays|wrapped|^matchdag$|weekly|\breview\b|\bh/l\b|"
                      r"(meilleurs|grands|beaux) moments|temps forts|\br[ée]sum[ée]s?\b|r[ée]trospective", re.I)
 GENRES_PLATEAU = re.compile(r"magazine|documentary|\btalk|news|fitness", re.I)
 
@@ -127,7 +127,7 @@ def raison_retrait(titre, detail, sport, minutes, direct, bouquet, genres="", eq
     if PLATEAU.search(titre) or (not match and PLATEAU.search(court)):
         return "émission"
     if match:
-        return "résumé" if minutes < 35 and sport in SPORTS_EQUIPES else None
+        return "résumé" if minutes < 35 and not direct and sport in SPORTS_EQUIPES else None
     if direct:
         return "remplissage" if bouquet and minutes < (40 if evenement else 60) else None
     if GENRES_PLATEAU.search(genres):
@@ -146,20 +146,24 @@ def cle_chaine(nom):
 
 
 def index_directs(emissions):
-    """[(chaîne, langue, début, sport, direct)] -> {chaîne: {langue: [...]}}, seulement si le guide y signale des directs."""
+    """[(chaîne, langue, début, fin, sport, direct)] -> {chaîne: {langue: [...]}}, seulement si le guide y signale des directs."""
     index = {}
-    for nom, langue, s, sport, direct in emissions:
-        index.setdefault(cle_chaine(nom), {}).setdefault(langue, []).append((s, sport, direct))
-    return {c: lots for c, lots in index.items() if any(d for lot in lots.values() for _, _, d in lot)}
+    for nom, langue, s, e, sport, direct in emissions:
+        index.setdefault(cle_chaine(nom), {}).setdefault(langue, []).append((s, e, sport, direct))
+    return {c: lots for c, lots in index.items() if any(lot[i][3] for lot in lots.values() for i in range(len(lot)))}
 
 
 def voisins(index, z, x):
     """Ce que l'autre guide dit de la même chaîne à la même heure : liste de vrai (direct) ou faux."""
     lots = index.get(cle_chaine(z["n"]), {})
-    if z["l"] in lots:
-        return [d for s, _, d in lots[z["l"]] if abs(s - x["s"]) <= ECART]
-    # Pas la même version (FR ou NL) : il faut au moins que ce soit le même sport.
-    return [d for lot in lots.values() for s, sport, d in lot if abs(s - x["s"]) <= ECART and sport == x["sport"]]
+    exact = z["l"] in lots      # sinon, autre version (FR ou NL) : il faut au moins que ce soit le même sport
+    trouves = []
+    for s, e, sport, direct in lots[z["l"]] if exact else [v for lot in lots.values() for v in lot]:
+        commun = min(e, x["e"]) - max(s, x["s"])
+        # La même émission : début proche et au moins la moitié de la plus courte en commun.
+        if abs(s - x["s"]) <= ECART and commun >= 0.5 * min(e - s, x["e"] - x["s"]) and (exact or sport == x["sport"]):
+            trouves.append(direct)
+    return trouves
 
 
 def noter_retrait(retires, x, raison, chaine):
@@ -309,7 +313,7 @@ def regrouper(lignes):
             if x["s"] - y["s"] > 30 * 60 * 1000:
                 continue
             if (y["t"].lower() == x["t"].lower() and y["live"] == x["live"] and y["sport"] == x["sport"]
-                    and y.get("redif") == x.get("redif") and (y["st"] == x["st"] or AFFICHE.search(x["t"]))
+                    and y.get("redif") == x.get("redif") and (x["live"] or y["st"] == x["st"] or AFFICHE.search(x["t"]))
                     and not [z for z in x["z"] if z in y["z"]]):
                 y["z"] += x["z"]
                 y["e"], y["f"] = max((y["e"], y["f"]), (x["e"], x["f"]))
@@ -355,7 +359,7 @@ def lire_guide(aujourdhui):
                 dernier = max(dernier, datetime.fromtimestamp(cle[1], BRUXELLES).date())
                 for a in (e.get("audioLanguages") or [])[:1]:
                     langues[canal][a.get("lang", "").upper()] += 1
-                emissions.append((canal, e["startTime"] * 1000, "", bool(e.get("isLive"))))
+                emissions.append((canal, e["startTime"] * 1000, e["endTime"] * 1000, "", bool(e.get("isLive"))))
                 ligne = garder(e, chaines[canal], retires)
                 if ligne:
                     lignes.append(ligne)
