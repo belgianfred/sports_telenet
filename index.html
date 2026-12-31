@@ -244,8 +244,10 @@
       if (x.live) k.appendChild(el("span", "live", "LIVE"));
       else if (x.h) k.appendChild(el("span", "onzeker", T().onzeker));
       if (x.s && x.s <= t.ms) k.appendChild(el("span", "nu", T().nu));
-      w.appendChild(k); w.appendChild(el("div", "titel", x.t));
-      if (x.st) w.appendChild(el("div", "sub", x.st));
+      // Titre dans la langue de la page quand la chaîne existe en français et en néerlandais.
+      var tt = (x.titres && x.titres[keuze.ui]) || [x.t, x.st];
+      w.appendChild(k); w.appendChild(el("div", "titel", tt[0]));
+      if (tt[1]) w.appendChild(el("div", "sub", tt[1]));
       x.z.filter(zenderAan).forEach(function (z) {
         var c = el("div", "zender");
         if (z.nr) c.appendChild(el("b", "", z.nr));

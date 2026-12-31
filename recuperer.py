@@ -52,7 +52,7 @@ SPORTS = [(re.compile(m, re.I), s) for m, s in [
     (r"darts|fl[ée]chettes", "Darts"),
     (r"snooker|billiard|biljart|\bpool\b", "Snooker"),
     (r"formul[ea] ?[1e]|\bf1\b|motor|\bmoto|\brally|\bdtm\b|nascar|indycar|\betcr\b|extreme e\b|endurance|sprint cup|inside line|\bwec\b|\bcar racing|autosport|racing cars|karting|automobil|sports? m[ée]cani|superbike", "Autosport"),
-    (r"biathlon|biatlon|\bski|alpineski|nordic|skiing|skiën|langlauf|snowboard|schansspring|bobsle|\bluge|skeleton|schaats|short ?track|skating|patinage|bobsleigh|sports? d.hiver|curling|winter ?sport|wintersports", "Wintersport"),
+    (r"biathlon|biatlon|\bski|alpineski|schanzen|nordic|skiing|skiën|langlauf|snowboard|schansspring|bobsle|\bluge|skeleton|schaats|short ?track|skating|patinage|bobsleigh|sports? d.hiver|curling|winter ?sport|wintersports", "Wintersport"),
     (r"golf|\bpga\b|dp world|\blpga\b", "Golf"),
     (r"rugby", "Rugby"),
     (r"box(ing|en|e)\b|boks|\bmma\b|\bufc\b|kickbox|wrestl|worstel|judo|karate|martial|\bglory\b", "Vechtsport"),
@@ -139,7 +139,7 @@ def garder(e, chaine):
     d, f = (datetime.fromtimestamp(e[c], BRUXELLES) for c in ("startTime", "endTime"))
     return {"d": d.date().isoformat(), "h": d.strftime("%H:%M"), "f": f.strftime("%H:%M"),
             "s": e["startTime"] * 1000, "e": e["endTime"] * 1000, "sport": sport,
-            "t": titre, "st": detail, "live": direct, "z": [chaine]}
+            "t": titre, "st": detail, "live": direct, "z": [chaine], "sur": equipes or bool(e.get("isSportsSportEvent"))}
 
 
 def regrouper(lignes):
@@ -151,7 +151,7 @@ def regrouper(lignes):
             if x["s"] - y["s"] > 30 * 60 * 1000:
                 continue
             if (y["t"].lower() == x["t"].lower() and y["live"] == x["live"] and y["sport"] == x["sport"]
-                    and x["z"][0] not in y["z"]):
+                    and not [z for z in x["z"] if z in y["z"]]):
                 y["z"] += x["z"]
                 y["e"], y["f"] = max((y["e"], y["f"]), (x["e"], x["f"]))
                 break
@@ -278,6 +278,38 @@ def lire_calendrier(page, aujourdhui):
     return directs
 
 
+def jumeler(lignes):
+    """La même émission sur la version FR et la version NL d'une chaîne = une seule ligne, deux numéros.
+    Les titres peuvent être différents : on compare la chaîne, l'heure et le sport."""
+    lignes.sort(key=lambda x: x["s"])
+    resultat = []
+    for x in lignes:
+        z = x["z"][0]
+        x["titres"] = {z["l"]: [x["t"], x["st"]]}
+        for y in [y for y in resultat[-200:] if x["s"] - y["s"] <= 20 * 60000]:
+            a = y["z"][0]
+            memes_heures = abs(x["s"] - y["s"]) <= 5 * 60000 and abs(x["e"] - y["e"]) <= 10 * 60000
+            if (len(y["z"]) == 1 and a["n"] == z["n"] and {a["l"], z["l"]} == {"FR", "NL"} and x["s"] < y["e"]
+                    and x["sur"] == y["sur"] and (x["sport"] == y["sport"] or memes_heures)):
+                y["z"].append(z)
+                y["titres"].update(x["titres"])
+                y["live"] = y["live"] or x["live"]
+                y["sur"] = y["sur"] or x["sur"]
+                if y["sport"] == "Andere sport":
+                    y["sport"] = x["sport"]
+                y["e"], y["f"] = max((y["e"], y["f"]), (x["e"], x["f"]))
+                break
+        else:
+            resultat.append(x)
+    return resultat
+
+
+def vrai_direct(x):
+    """Écarte les plateaux et les petits remplissages annoncés « en direct » sur Play Sports et DAZN."""
+    minutes = (x["e"] - x["s"]) / 60000
+    return x["live"] and minutes >= (40 if x["sur"] else 60)
+
+
 def confirmer(lignes, directs):
     """Une émission premium est gardée si le guide ou le calendrier la donne en direct."""
     confirmes = 0
@@ -285,11 +317,11 @@ def confirmer(lignes, directs):
         z = x["z"][0]
         if z["g"] == "premium" and not x["live"] and any(
                 n == z["n"].lower() and abs(d - x["s"]) <= 20 * 60000 for n, d in directs):
-            x["live"], confirmes = True, confirmes + 1
+            x["live"], x["sur"], confirmes = True, True, confirmes + 1
             if x["sport"] == MAGAZINES:
                 x["sport"] = trouver_sport(x["t"], x["st"]) or "Andere sport"
     print(f"Calendrier : {len(directs)} directs annoncés, {confirmes} ajoutés à ceux du guide")
-    return [x for x in lignes if x["live"] or x["z"][0]["g"] != "premium"]
+    return [x for x in lignes if vrai_direct(x) or x["z"][0]["g"] != "premium"]
 
 
 # ----------------------------------------------------------------- Écriture
@@ -317,7 +349,7 @@ def construire(sources, maintenant, ancien):
             par_chaine[x["z"][0]["nr"], x["live"]] += 1
         controle = {str(c["nr"]): [c["n"], par_chaine[c["nr"], True], par_chaine[c["nr"], False]]
                     for c in guide["chaines"] if c["g"] != "algemeen"}      # [nom, directs, autres] selon le guide
-        items = regrouper(confirmer(guide["lignes"], lu.get("calendrier", [])))
+        items = regrouper(confirmer(jumeler(guide["lignes"]), lu.get("calendrier", [])))
         chaines, jusqu_au = guide["chaines"], guide["jusqu_au"]
     else:
         items, chaines, controle = (ancien.get(c, v) for c, v in (("items", []), ("chaines", []), ("controle", {})))
@@ -325,6 +357,10 @@ def construire(sources, maintenant, ancien):
     debut = int(maintenant.timestamp() * 1000)
     items = [x for x in items if x["e"] > debut and x["d"] <= jusqu_au]
     items.sort(key=lambda x: (x["d"], x["h"], x["z"][0]["nr"]))
+    for x in items:
+        x.pop("sur", None)
+        if len(x.get("titres", {})) < 2:    # titre propre à chaque langue, seulement s'il y en a deux
+            x.pop("titres", None)
     return {"sources": etat, "jusqu_au": jusqu_au, "controle": controle, "chaines": chaines, "items": items}, erreurs
 
 
