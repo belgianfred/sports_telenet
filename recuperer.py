@@ -23,6 +23,34 @@ URL_CHAINES = ("https://spark-prod-be.gnp.cloud.telenet.tv/eng/web/linear-servic
 URL_GUIDE = "https://staticqbr-prod-be.gnp.cloud.telenet.tv/eng/web/epg-service-lite/be/nl/events/segments/"
 URL_CALENDRIER = ("https://www2.telenet.be/residential/nl/producten/telenet-tv/"
                   "play-sports/sportkalender.html")
+# Numéros de Bruxelles et de Wallonie (les mêmes) : liste officielle Telenet « TV box », novembre 2026.
+# https://www2.telenet.be/content/dam/www-telenet-touch/nl/klantenservice/tv-en-entertainment/zenderkaarten/november-2026/Zendernummers-TVbox-nov26-FR.pdf
+# None = absente de cette liste. « fr » à la fin = version française quand les deux existent.
+BRUXELLES_WALLONIE = {
+    "rtbf la une": 1, "rtbf tipik": 2, "rtl tvi": 3, "rtl club": 4, "rtl plug": 5, "tf1": 6, "rtbf la trois": 7,
+    "ab3": 8, "abx": 9, "r. contact vision": 12, "tv5monde": 15, "ln24": 16, "cstar": 17, "nickelodeon fr": 20,
+    "nick jr fr": 21, "baby tv": 23, "france 2": 25, "france 3": 26, "france 4": 27, "france 5": 28,
+    "rtl district": 29, "arte belgique": 30, "tmc": 32, "tfx": 33, "tv breizh": 45, "nat geo fr": 46, "discovery fr": 47,
+    "vtm": 100, "vrt 1": 101, "play": 102, "vrt canvas": 103, "vtm 2": 104, "play fictie": 105, "vtm 3": 106,
+    "trends z": 108, "vtm 4": 109, "play actie": 110, "nat geo": 111, "ketnet": 112, "discovery": 113,
+    "star channel": 114, "njam!": 115, "plattelandstv": 116, "vtm gold": 117, "disney": 119, "bbc belgium": 120,
+    "nickelodeon": 121, "nick jr.": 122, "nickelodeon ukraine": 123, "disney junior": 124, "studio 100 tv": 125,
+    "play crime": 126, "ment55": 127, "mentpop": 128, "q-music": 129, "play kerst": 130, "mtv": 131, "tlc": 132,
+    "hgtv": 133, "comedy central": 134, "stingray classica": 135, "eclips tv": 136, "history.tv": 138,
+    "cartoon network": 141, "vlaams parlement 24/7": 142, "id": 143, "dobbit tv": 145, "out tv": 146,
+    "2m monde": 201, "al maghreb tv": 202, "trt": 203, "rai uno": 210, "mediaset italia": 213, "tve": 214,
+    "israel+": 217, "bbc 1": 220, "bbc 2": 221, "npo 1": 230, "npo 2": 231, "npo 3": 232, "ard": 240, "zdf": 241,
+    "rtl tele": 245, "vox": 246, "n-tv": 247, "lci": 300, "euronews": 301, "france 24": 302, "cnn": 303,
+    "cnbc europe": 304, "bbc news": 305, "al jazeera eng.": 306, "cgtn": 311, "bloomberg": 312,
+    "play more cinema": 320, "play more kicks": 322, "play more black": 325, "shortstv": 334, "animal planet": 344,
+    "crime + investigation": 350, "disc id": 351, "disc science": 352, "e! ent": 353, "nat geo wild": 355,
+    "cartoonito": 361, "mezzo live": 374, "voo sport world 1": 380, "voo sport world 2": 381, "voo sport world 3": 382,
+    "be 1": 400, "be ciné": 401, "be séries": 402, "be 1+1h": 405, "play sports 1 fr": 415, "play sports 2 fr": 416,
+    "play sports 1": 610, "play sports 2": 611, "play sports 3": 612, "play sports 4": 613, "play sports 5": 614,
+    "play sports golf": 615, "play sports 6": 616, "play sports 7": 617, "horse & country": 619, "eurosport fr": 620,
+    "eurosport": 621, "eurosport 2": 622, "sport 10": 623, "w sport": 624,
+    "dazn pro league 1": 720, "dazn pro league 2": 721, "dazn 1": 725, "dazn 2": 726,
+    "dazn pro league 1 fr": None, "dazn pro league 2 fr": None, "dazn 1 fr": None, "dazn 2 fr": None}
 JOURS = 8
 SORTIE = Path(__file__).resolve().parent / "programme.js"
 PREFIXE = "window.PROGRAMME = "
@@ -289,6 +317,21 @@ def lire_chaines():
     return chaines
 
 
+def lire_regions(chaines):
+    """Numéros de Bruxelles et de Wallonie : {"wallonie": {"DAZN 1|NL": 725, ...}, "bruxelles": {...}}."""
+    numeros, inconnues = {}, []
+    for c in chaines:
+        nom = c["n"].lower()
+        cle = nom + " fr" if c["l"] == "FR" and nom + " fr" in BRUXELLES_WALLONIE else nom
+        if cle not in BRUXELLES_WALLONIE:
+            if c["nr"] < 800:           # 800+ = adultes et radios
+                inconnues.append(c["n"])
+        elif BRUXELLES_WALLONIE[cle]:
+            numeros[f"{c['n']}|{c['l']}"] = BRUXELLES_WALLONIE[cle]
+    print(f"Bruxelles et Wallonie : {len(numeros)} numéros, chaînes absentes de la liste : {', '.join(inconnues) or 'aucune'}")
+    return {"wallonie": numeros, "bruxelles": numeros}
+
+
 # ------------------------------------------------------------------ Guide
 def garder(e, chaine, retires):
     """Transforme une émission du guide en ligne de la page, ou None."""
@@ -529,7 +572,7 @@ def construire(sources, maintenant, ancien):
         if len(x.get("titres", {})) < 2:    # titre propre à chaque langue, seulement s'il y en a deux
             x.pop("titres", None)
     return {"sources": etat, "jusqu_au": jusqu_au, "controle": controle, "chaines": chaines, "items": items,
-            "retires": retires_lisibles(lu, retires)}, erreurs
+            "regions": lire_regions(chaines), "retires": retires_lisibles(lu, retires)}, erreurs
 
 
 def ecrire(programme):
